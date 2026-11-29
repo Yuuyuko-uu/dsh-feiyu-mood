@@ -37,4 +37,4 @@ jobs:
         shell: bash
         run: |
           node -p "'Runtime: ' + process.version + ' ' + process.platform + '/' + process.arch"
-          node --test test/stale-judgments.test.mjs
+          node --test
