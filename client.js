@@ -119,25 +119,62 @@ window.__ModuleLoader__.load({
       const [工作区们, set工作区们] = React.useState([])   // 工作区模式的下拉清单
       const [看哪份, set看哪份] = React.useState('')      // 多份心情时看的是哪一份
       const 看哪份Ref = React.useRef('')
-      const keyNow = () => (看哪份Ref.current ? '?key=' + encodeURIComponent(看哪份Ref.current) : '')
+      const saveQueue = React.useRef(Promise.resolve())
       const [models, setModels] = React.useState([])
       const [busy, setBusy] = React.useState('')
+      const [saving, setSaving] = React.useState(false)
       const [msg, setMsg] = React.useState('')
+      const msgTimer = React.useRef(null)
+      const stateRequest = React.useRef(0)
+      const statePending = React.useRef(true)
+      const savingRef = React.useRef(false)
+      const [stateLoading, setStateLoading] = React.useState(true)
       const [页, set页] = React.useState('mood')       // 页签：mood / bind / judge / charm
       const [up, setUp] = React.useState(null)        // 这个插件自己的版本信息
       const [upBusy, setUpBusy] = React.useState('')
 
-      const flash = (t) => { setMsg(t); setTimeout(() => setMsg(''), 2500) }
+      const showMessage = React.useCallback((text, transient = false) => {
+        if (msgTimer.current !== null) clearTimeout(msgTimer.current)
+        msgTimer.current = null
+        setMsg(text)
+        if (transient) msgTimer.current = setTimeout(() => { msgTimer.current = null; setMsg('') }, 2500)
+      }, [])
+      const flash = (t) => showMessage(t, true)
 
-      const load = React.useCallback(async () => {
+      const readState = React.useCallback(async (clear = false, duringSave = false) => {
+        if (savingRef.current && !duringSave) return null
+        const request = ++stateRequest.current
+        const key = 看哪份Ref.current
+        statePending.current = true
+        setStateLoading(true)
+        if (clear) setSt(null)
         try {
-          const [c, s] = await Promise.all([getJson(API + '/config'), getJson(API + '/state' + keyNow())])
-          if (c && c.config) setCfg(c.config)
-          if (s && s.ok) setSt(s)
+          const s = await getJson(API + '/state' + (key ? '?key=' + encodeURIComponent(key) : ''))
+          if (request !== stateRequest.current || key !== 看哪份Ref.current) return null
+          if (!s || !s.ok || (key && s.key !== key)) throw new Error('返回的心情与所选记录不一致')
+          setSt(s)
+          return s
         } catch (e) {
-          setMsg('读取失败：' + (e && e.message))
+          if (request !== stateRequest.current || key !== 看哪份Ref.current) return null
+          setSt(null)
+          throw e
+        } finally {
+          if (request === stateRequest.current) {
+            statePending.current = false
+            setStateLoading(false)
+          }
         }
       }, [])
+      const load = React.useCallback(async () => {
+        try {
+          await Promise.all([
+            getJson(API + '/config').then(c => { if (c && c.config) setCfg(c.config) }),
+            readState(),
+          ])
+        } catch (e) {
+          showMessage('读取失败：' + (e && e.message))
+        }
+      }, [readState, showMessage])
 
       React.useEffect(() => {
         load()
@@ -145,17 +182,19 @@ window.__ModuleLoader__.load({
         getJson(API + '/workspaces').then((r) => set工作区们((r && r.workspaces) || [])).catch(() => {})
         getJson(API + '/models').then((r) => setModels((r && r.providers) || [])).catch(() => {})
         getJson(API + '/update').then((r) => setUp(r)).catch(() => {})
-        const t = setInterval(() => { getJson(API + '/state' + keyNow()).then((s) => s && s.ok && setSt(s)).catch(() => {}) }, 20000)
-        return () => clearInterval(t)
-      }, [load])
+        const t = setInterval(() => { readState().catch(e => showMessage('读取心情失败：' + (e && e.message))) }, 20000)
+        return () => {
+          ++stateRequest.current
+          clearInterval(t)
+          if (msgTimer.current !== null) clearTimeout(msgTimer.current)
+        }
+      }, [load, readState, showMessage])
 
-      // ⭐ 0.7.5（最小化的时候心情以前不刷新，得点一下才变）：
-      //   页面在后台时浏览器会把定时器节流到一分钟以上，切回来那一瞬间还显示旧值。
-      //   所以「重新可见 / 重新获得焦点」时立刻拉一次 —— 不用她点任何东西。
+      // 后台定时器会被浏览器节流，页面重新可见时立即读取。
       React.useEffect(() => {
         const 立刻刷 = () => {
           if (document.hidden) return
-          getJson(API + '/state' + keyNow()).then((s) => { if (s && s.ok) setSt(s) }).catch(() => {})
+          readState().catch(e => showMessage('读取心情失败：' + (e && e.message)))
         }
         document.addEventListener('visibilitychange', 立刻刷)
         window.addEventListener('focus', 立刻刷)
@@ -163,15 +202,62 @@ window.__ModuleLoader__.load({
           document.removeEventListener('visibilitychange', 立刻刷)
           window.removeEventListener('focus', 立刻刷)
         }
-      }, [])
+      }, [readState, showMessage])
 
-      const patch = async (p, label) => {
-        setCfg((c) => ({ ...c, ...p }))
-        try {
-          const r = await postJson(API + '/config', p)
-          if (r && r.config) setCfg(r.config)
-          flash((label || '设置') + ' 已保存')
-        } catch (e) { flash('保存失败：' + (e && e.message)) }
+      const patch = (p, label) => {
+        const save = async () => {
+          const before = cfg
+          const changesBinding = '模式' in p || 'allSlotId' in p
+          savingRef.current = true
+          ++stateRequest.current
+          statePending.current = true
+          setStateLoading(true)
+          if (changesBinding) setSt(null)
+          setSaving(true)
+          showMessage('保存中…')
+          setCfg((c) => ({ ...c, ...p }))
+          const refreshState = async (savedConfig) => {
+            if (changesBinding || (看哪份Ref.current && !(savedConfig.slots || []).some(s => s.id === 看哪份Ref.current))) {
+              set看哪份('')
+              看哪份Ref.current = ''
+            }
+            await readState(changesBinding, true)
+          }
+          try {
+            const r = await postJson(API + '/config', p)
+            if (!r || !r.ok || !r.config) throw new Error((r && r.error) || '服务器未确认保存')
+            setCfg(r.config)
+            try {
+              await refreshState(r.config)
+            } catch {
+              showMessage('设置已保存，心情状态刷新失败；请刷新页面重试。')
+              return
+            }
+            flash((label || '设置') + ' 已保存')
+          } catch (e) {
+            try {
+              const c = await getJson(API + '/config')
+              if (!c || !c.ok || !c.config) throw new Error('无法读取配置')
+              setCfg(c.config)
+              try {
+                await refreshState(c.config)
+              } catch {
+                showMessage('配置已重新读取，心情状态刷新失败；请刷新页面确认当前共享心情。')
+                return
+              }
+              showMessage('保存请求失败，已重新读取服务器设置，请确认当前选择。' + (e && e.message))
+            } catch {
+              setCfg(before)
+              setSt(null)
+              statePending.current = false
+              setStateLoading(false)
+              showMessage('暂无法确认是否保存成功，请刷新页面确认。')
+            }
+          } finally { savingRef.current = false; setSaving(false) }
+        }
+        const run = saveQueue.current.then(save, save)
+        saveQueue.current = run.catch(() => {})
+        return run
       }
 
       // 检查更新：点一下就去这个插件自己的仓库看
@@ -221,10 +307,11 @@ window.__ModuleLoader__.load({
         const hit = (sessions || []).find((x) => x.id === id)
         return (hit && hit.title) || String(id)
       }
-      const 份标题 = (sl) => sl.label
-        || (sl.sessions || []).map(会话名).filter(Boolean).join('、')
-        || (sl.工作区 ? String(sl.工作区) : '')
-        || '（还没绑会话）'
+      const 份标题 = (sl, i = 0) => cfg?.模式 === 'all'
+        ? (sl.label || (i === 0 ? '第一份心情' : '第 ' + (i + 1) + ' 份心情'))
+          + (sl.id === cfg.allSlotId ? '（共用中）' : '（保留记录）')
+        : sl.label || (sl.sessions || []).map(会话名).filter(Boolean).join('、')
+          || (sl.工作区 ? String(sl.工作区) : '') || '（还没绑会话）'
       const 已绑 = new Set()
       份列表.forEach((p) => p.sessions.forEach((s) => 已绑.add(s)))
       const 可加会话 = (sessions || []).filter((x) => !已绑.has(x.id))
@@ -235,20 +322,29 @@ window.__ModuleLoader__.load({
         const v = e.target.value
         set看哪份(v)
         看哪份Ref.current = v
-        getJson(API + '/state?key=' + encodeURIComponent(v)).then((x) => { if (x && x.ok) setSt(x) }).catch(() => {})
+        showMessage('')
+        readState(true).catch(e => showMessage('读取心情失败：' + (e && e.message)))
       }
 
       const onReset = async () => {
+        if (savingRef.current || !st || !st.key || busy || statePending.current || (看哪份Ref.current && 看哪份Ref.current !== st.key)) return
         setBusy('reset')
+        showMessage('')
         try {
-          await postJson(API + '/reset', { key: 看哪份 || (st && st.key) || '' })
-          await load()
+          const r = await postJson(API + '/reset', { key: st.key })
+          if (!r || !r.ok) throw new Error((r && r.error) || '服务器未确认重置')
+          try {
+            await readState(true)
+          } catch {
+            showMessage('已重置到基线，心情状态刷新失败；请刷新页面重试。')
+            return
+          }
           flash('已重置到基线')
-        } catch (e) { flash('重置失败：' + (e && e.message)) }
-        setBusy('')
+        } catch (e) { showMessage('重置失败：' + (e && e.message)) }
+        finally { setBusy('') }
       }
 
-      if (!cfg) return h('div', { 'data-fm-wrap': '' }, h('div', { 'data-fm-note': '' }, '读取中…'))
+      if (!cfg) return h('div', { 'data-fm-wrap': '' }, h('div', { 'data-fm-note': '' }, msg || '读取中…'))
 
       const sw = (key, label) => h('input', {
         type: 'checkbox',
@@ -302,16 +398,24 @@ window.__ModuleLoader__.load({
       /* ── 页签 1：心情（当前心情 / 它会听到的话 / 完整记录） ── */
       const 心情页 = (() => {
         const 项 = []
-        if (st && st.multi) {
+        if (st && st.mode === 'all') {
+          项.push(h('div', { key: 'all-status', 'data-fm-note': '' },
+            st.key === st.allSlotId
+              ? '全部会话正在共用这一份心情，新建会话会自动加入。'
+              : '正在查看保留的其他心情记录；全部会话当前使用的是「会话绑定」里选中的共享心情。'))
+        }
+        if (份列表.length > 1) {
           项.push(h('div', { key: 'pick', 'data-fm-sec': '' },
             h('div', { 'data-fm-h': '' }, '这是哪一份心情'),
             h('div', { 'data-fm-note': '' },
-              '现在有 ' + (st.slots || []).length + ' 份，各自绑各自的会话、互不影响。这里只切换「看」哪一份，不改任何设置。'),
+              cfg['模式'] === 'all'
+                ? '这里只切换查看记录，不会改变全部会话使用的共享心情。'
+                : '现在有 ' + 份列表.length + ' 份，各自绑各自的会话、互不影响。这里只切换「看」哪一份，不改任何设置。'),
             h('select', {
-              'data-fm-input': '', value: 看哪份 || (st.key || ''),
-              onChange: 切份,
+              'data-fm-input': '', value: 看哪份 || (st && st.key) || (cfg['模式'] === 'all' && cfg.allSlotId) || 份列表[0].id,
+              disabled: saving || busy === 'reset', onChange: 切份,
             },
-              (st.slots || []).map((sl) => h('option', { key: sl.id, value: sl.id }, 份标题(sl))))))
+              份列表.map((sl, i) => h('option', { key: sl.id, value: sl.id }, 份标题(sl, i))))))
         }
         项.push(h('div', { key: 'hero', 'data-fm-hero': '' },
           h('img', { 'data-fm-face': '', src: faceImg(st && st.mood), alt: '' }),
@@ -319,15 +423,17 @@ window.__ModuleLoader__.load({
             h('div', { 'data-fm-big': '' }, (st && st.mood != null ? st.mood : '—')
               + (st && st.moodLabel ? '　' + st.moodLabel : '')),
             h('div', { 'data-fm-sub': '' },
-              ((st && st.lastReason) || '还没有记录 —— 跟 TA 聊起来就有了'),
+              (!st ? (stateLoading ? '读取中…' : '读取心情失败，请重新选择记录或刷新页面。') : st.lastReason || '还没有记录 —— 跟 TA 聊起来就有了'),
               (st && st.updatedAt ? '（' + new Date(st.updatedAt).toLocaleString() + '）' : ''),
-              (st && st.lastReason
+              (st && st.lastReason && !(st.mode === 'all' && st.key !== st.allSlotId)
                 ? (st.injectMode === 'off'
                   ? '　· 心情不告诉它'
                   : (st.injectable ? '　· 这条还没跟它说' : '　· 这条已经说过了'))
                 : ''))),
-          h('button', { 'data-fm-btn': '', disabled: busy === 'reset', onClick: onReset }, '重置到基线')))
-        项.push(h('div', { key: 'preview', 'data-fm-sec': '' },
+          h('button', { 'data-fm-btn': '', disabled: saving || stateLoading || !st || busy === 'reset', onClick: onReset }, '重置到基线')))
+        const 保留记录 = st && st.mode === 'all' && st.key !== st.allSlotId
+        if (保留记录) 项.push(h('div', { key: 'archived', 'data-fm-note': '' }, '这是保留记录，当前不会注入任何会话。'))
+        if (!保留记录) 项.push(h('div', { key: 'preview', 'data-fm-sec': '' },
           h('div', { 'data-fm-h': '' }, '它会听到的那句话'),
           (st && st.injectPreview && st.injectPreview.state === 'off')
             ? h('div', { 'data-fm-note': '' }, '现在选的是「不告诉它」—— 心情只记在后台，不影响它说话。')
@@ -383,8 +489,8 @@ window.__ModuleLoader__.load({
         return h('div', { 'data-fm-pane': '' }, ...项)
       })()
 
-      /* ── 页签 2：绑定（会话模式按会话绑 / 工作区模式按工作区绑，二选一） ── */
-      const 模式 = cfg.模式 === 'workspace' ? 'workspace' : 'session'
+      /* ── 页签 2：绑定（全部会话 / 按会话 / 按工作区，三选一） ── */
+      const 模式 = cfg.模式 === 'all' ? 'all' : cfg.模式 === 'workspace' ? 'workspace' : 'session'
       const 工作区显示 = (name) => {
         const 命中 = (工作区们 || []).find((w) => w.name === name)
         return (命中 && (命中.path || 命中.name)) || String(name || '')
@@ -398,6 +504,8 @@ window.__ModuleLoader__.load({
           key: id,
           'data-fm-pick': '',
           'data-fm-on': 模式 === id ? '' : undefined,
+          'aria-pressed': 模式 === id,
+          disabled: saving,
           onClick: () => {
             if (模式 !== id) patch({ 模式: id }, '模式')
             if (id === 'workspace') 刷新工作区()
@@ -406,12 +514,32 @@ window.__ModuleLoader__.load({
         项.push(h('div', { key: 'mode', 'data-fm-sec': '' },
           h('div', { 'data-fm-h': '' }, '按什么认这一份'),
           h('div', { 'data-fm-note': '' },
-            '两种模式只能选一种，不能同时开。'
-            + '会话模式：只有下面点名的会话用这一份。'
-            + '工作区模式：整个工作区里的会话都用这一份 —— 新开的会话自动进来，共用这一份心情、一条时间线和每天的额度。'),
+            '选择一种绑定方式。全部会话模式覆盖所有工作区，已有和新建会话都会自动共用同一份心情；也可以只绑定指定会话或指定工作区。'),
           h('div', { 'data-fm-row': '' },
+            模式钮('all', '全部会话模式'),
             模式钮('session', '会话模式'),
             模式钮('workspace', '工作区模式'))))
+        if (模式 === 'all') {
+          const shared = 份列表.find((sl) => sl.id === cfg.allSlotId) || 份列表[0]
+          const sharedTitle = (sl, i) => sl.label || (i === 0 ? '第一份心情' : '第 ' + (i + 1) + ' 份心情')
+          项.push(h('div', { key: 'all', 'data-fm-sec': '' },
+            h('div', { 'data-fm-h': '' }, '全部会话共用的心情'),
+            h('div', { 'data-fm-note': '' }, '自动覆盖现有会话和以后新建的会话，无需逐个绑定。所有会话共享这份心情、一条时间线和每日注入额度。'),
+            份列表.length > 1
+              ? h('select', {
+                'data-fm-input': '', 'aria-label': '全部会话共用的心情',
+                value: shared?.id || '', disabled: saving,
+                onChange: (e) => patch({ allSlotId: e.target.value }, '共享心情'),
+              }, 份列表.map((sl, i) => h('option', { key: sl.id, value: sl.id }, sharedTitle(sl, i))))
+              : h('div', { 'data-fm-label': '' }, shared ? sharedTitle(shared, 0) : '第一份心情'),
+            h('div', { 'data-fm-note': '' }, '原来的会话绑定、工作区绑定和其他心情记录都会保留。切回对应模式即可继续使用。')))
+          项.push(h('details', { key: 'saved-bindings', 'data-fm-note': '' },
+            h('summary', {}, '原有绑定（已保留，当前不生效）'),
+            ...份列表.map((sl, i) => h('div', { key: sl.id },
+              sharedTitle(sl, i) + '：' + (sl.sessions.length ? sl.sessions.map(会话名).join('、') : '未指定会话')
+              + '；工作区：' + (sl.工作区 ? 工作区显示(sl.工作区) : '未指定')))))
+          return h('div', { 'data-fm-pane': '' }, ...项)
+        }
         项.push(h('div', { key: 'h', 'data-fm-h': '' }, 模式 === 'workspace' ? '工作区绑定' : '会话绑定'))
         项.push(h('div', { key: 'note', 'data-fm-note': '' },
           模式 === 'workspace'
@@ -628,7 +756,9 @@ window.__ModuleLoader__.load({
           h('div', { 'data-fm-note': '' },
             '面板右上角的钮只管切换形态（大图 ↔ 小圆）：缩成小圆以后照样能拖，点一下照样打开记录。这些状态记在浏览器本地，每台机器各记各的。'),
           h('div', { 'data-fm-note': '' },
-            '挂饰显示的是「最近在聊的那一份」—— 在哪个绑定的会话里说话，它就跟着显示那一份；想换着看，去「心情」页切换。'),
+            cfg.模式 === 'all'
+              ? '全部会话模式下，挂饰显示选中的共享心情；所有会话和新建会话使用同一份。'
+              : '挂饰显示的是「最近在聊的那一份」—— 在哪个绑定的会话里说话，它就跟着显示那一份；想换着看，去「心情」页切换。'),
           h('div', { 'data-fm-note': '' },
             '没看到它？刷新一下页面就出来了。')),
         h('div', { 'data-fm-sec': '' },
