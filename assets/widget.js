@@ -8,10 +8,12 @@
   var B = '/dsh-feiyu-mood'
   var dimColor = {
     happy: '#5ddc8a', calm: '#7aaadc', sweet: '#e28fc0',
-    heartache: '#e0b070', worry: '#e8a25b', sad: '#7a96c8', jealous: '#c88fdc'
+    heartache: '#e0b070', worry: '#e8a25b', sad: '#7a96c8', jealous: '#c88fdc',
+    // ⭐ 2026-12-13（issue #21）：委屈（憋着，偏灰蓝）/ 自责（想补救，偏暖褐）；生气补上
+    angry: '#e06a5a', wronged: '#8f9ec4', guilt: '#c08a6a'
   }
-  var DIM_LABELS = { happy: '开心', calm: '踏实', sweet: '甜蜜', heartache: '心疼', worry: '担心', sad: '难过', jealous: '吃醋' }
-  var DIM_KEYS = ['happy', 'calm', 'sweet', 'heartache', 'worry', 'sad', 'jealous']
+  var DIM_LABELS = { happy: '开心', calm: '踏实', sweet: '甜蜜', heartache: '心疼', worry: '担心', sad: '难过', jealous: '吃醋', angry: '生气', wronged: '委屈', guilt: '自责' }
+  var DIM_KEYS = ['happy', 'calm', 'sweet', 'heartache', 'worry', 'sad', 'jealous', 'angry', 'wronged', 'guilt']
 
   function face(v) {
     if (v >= 80) return { img: B + '/face-great.png', label: '欢喜' }

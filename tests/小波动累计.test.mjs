@@ -104,6 +104,24 @@ test('攒够之后清零由「真正注入」负责，累计本身不擅自清�
   // 注入成功时 index.js 里会写 s.sinceInject = 0；这里只确认累计不自己清
 })
 
+test('注入之后清零，下一轮从 0 重新累计（不会一直挂在 1 以上）', () => {
+  const s = 造()
+  一轮(s, 常态); 一轮(s, 常态); 一轮(s, 常态)
+  assert.ok(s.sinceInject >= 1)
+  s.sinceInject = 0                   // 模拟 index.js 注入成功那行
+  const r = 一轮(s, 常态)
+  assert.ok(Math.abs(r.累计.加了 - 0.4) < 1e-9, '清零后应该只加了这一轮的 0.4')
+  assert.equal(s.minor, true, '一条不够，应该回到「只记账」')
+})
+
+test('攒够之后来一条闲聊：进度还在，但这一条不往前推', () => {
+  const s = 造()
+  一轮(s, 常态); 一轮(s, 常态); 一轮(s, 常态)
+  const 前 = s.sinceInject
+  一轮(s, 闲聊)
+  assert.equal(s.sinceInject, 前, '闲聊不该动累计')
+})
+
 test('sigMood / sigDim 被设成怪值也不炸（除零保护）', () => {
   const 怪 = { ...cfg, sigMood: 0, sigDim: 0 }
   const s = 造()

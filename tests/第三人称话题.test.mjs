@@ -18,7 +18,7 @@ const home = mkdtempSync(join(tmpdir(), 'feiyu-subject-'))
 process.env.DSH_HOME = home
 const { __测试: api } = await import('../lib/index.js')
 
-const 判 = (obj) => api.parseDelta(JSON.stringify(obj), '小鱿鱼')
+const 判 = (obj) => api.parseDelta(JSON.stringify(obj), '小满')
 const 基本 = { dims: { happy: 0, calm: 0, sweet: 0, heartache: 0, worry: 0, sad: 0, jealous: 0, angry: 0 }, reason: '随便一句', confidence: 85 }
 
 test('讲别人的事（other）：心情归零，情绪不跟着走', () => {
