@@ -468,23 +468,54 @@ window.__ModuleLoader__.load({
                 标题 + (模式 === 'workspace'
                   ? (sl.工作区 ? ' · ' + 工作区显示(sl.工作区) : ' · 还没选工作区')
                   : (sl.sessions.length ? ' · ' + sl.sessions.length + ' 个会话' : ' · 还没绑会话'))),
-              h('button', {
-                'data-fm-btn': '', style: { padding: '2px 8px', fontSize: '12px' },
-                onClick: () => patch({ slots: 份列表.filter((_, j) => j !== i) }, '删掉这一份'),
-              }, '删掉')),
-            h('div', { 'data-fm-row': '' },
-              h('div', { 'data-fm-grow': '' },
-                h('div', { 'data-fm-label': '', style: { fontSize: '12px' } },
-                  '这份叫什么（只是用来区分，不是称呼）')),
+              // ⭐ 0.9.7：备注名挪到标题行里，文案也不再叫「这份叫什么」——
+              //   以前它占一整个整行、跟正式配置项长得一样，很容易被当成「给 TA 起名」填错。
               h('input', {
-                'data-fm-input': '', value: sl.label || '', placeholder: '比如：这份叫大肥鱼，那份叫修路的',
+                'data-fm-input': '', value: sl.label || '', placeholder: '备注名（只给自己看）',
+                title: '只用来在设置页区分这几份，不会写进判断提示词；写进提示词的是下面「这一份的 TA 叫什么」',
+                style: { flex: '0 0 170px', fontSize: '12px' },
                 onChange: (e) => {
                   const v = e.target.value
                   setCfg((c) => ({ ...c, slots: 份列表.map((x, j) => (j === i ? { ...x, label: v } : x)) }))
                 },
                 onBlur: () => patch({ slots: 份列表 }, '名字'),
+              }),
+              h('button', {
+                'data-fm-btn': '', style: { padding: '2px 8px', fontSize: '12px' },
+                onClick: () => patch({ slots: 份列表.filter((_, j) => j !== i) }, '删掉这一份'),
+              }, '删掉')),
+            模式 === 'workspace' ? 工作区块 : 会话块,
+            // ⭐ 0.9.7：每份自己的称呼。留空 = 跟随「判断与注入」里那个全局的。
+            //   后端本来就支持（slot.selfName 优先于 cfg.selfName），只是设置页一直没露入口。
+            //   ⚠ 别用 改份 —— 它是直发 patch，每敲一个字就写一次盘；这里照备注名的写法，失焦才存。
+            h('div', { 'data-fm-row': '' },
+              h('div', { 'data-fm-grow': '' },
+                h('div', { 'data-fm-label': '', style: { fontSize: '12px' } }, '这一份的 TA 叫什么'),
+                h('div', { 'data-fm-note': '' },
+                  '留空 = 跟随全局（现在：' + (cfg.selfName || '伙伴') + '）。这个名字会写进判断提示词')),
+              h('input', {
+                'data-fm-input': '', value: sl.selfName || '', placeholder: cfg.selfName || '伙伴',
+                style: { flex: '0 0 150px', fontSize: '12px' },
+                onChange: (e) => {
+                  const v = e.target.value
+                  setCfg((c) => ({ ...c, slots: 份列表.map((x, j) => (j === i ? { ...x, selfName: v } : x)) }))
+                },
+                onBlur: () => patch({ slots: 份列表 }, '这一份的称呼'),
               })),
-            模式 === 'workspace' ? 工作区块 : 会话块))
+            h('div', { 'data-fm-row': '' },
+              h('div', { 'data-fm-grow': '' },
+                h('div', { 'data-fm-label': '', style: { fontSize: '12px' } }, '这一份的 TA 怎么称呼你'),
+                h('div', { 'data-fm-note': '' },
+                  '留空 = 跟随全局（现在：' + (cfg.ownerName || '用户') + '）')),
+              h('input', {
+                'data-fm-input': '', value: sl.ownerName || '', placeholder: cfg.ownerName || '用户',
+                style: { flex: '0 0 150px', fontSize: '12px' },
+                onChange: (e) => {
+                  const v = e.target.value
+                  setCfg((c) => ({ ...c, slots: 份列表.map((x, j) => (j === i ? { ...x, ownerName: v } : x)) }))
+                },
+                onBlur: () => patch({ slots: 份列表 }, '这一份的称呼'),
+              }))))
         })
         项.push(份列表.length < 6
           ? h('div', { key: 'add', 'data-fm-row': '' },
@@ -515,7 +546,13 @@ window.__ModuleLoader__.load({
               onBlur: () => patch({ ownerName: cfg.ownerName }, '称呼'),
             })),
           h('div', { 'data-fm-row': '' },
-            h('div', { 'data-fm-grow': '' }, h('div', { 'data-fm-label': '' }, 'TA 自己叫什么（有心情的那个人）')),
+            h('div', { 'data-fm-grow': '' },
+              h('div', { 'data-fm-label': '' }, 'TA 自己叫什么（有心情的那个人）'),
+              // ⭐ 0.9.7：说清这个跟「备注名」「TA 自称什么」的区别
+              h('div', { 'data-fm-note': '' },
+                '这个名字会写进判断提示词（判官拿它当「有心情的那个人」）。留空 = 用默认「伙伴」。'
+                + '跟「会话绑定」页那个「备注名」不是一回事，也跟下面「TA 自称什么」不是一回事（那是它自己嘴里的「我」）。'
+                + '想给每一份单独起名，去「会话绑定」页每份下面填。')),
             h('input', {
               'data-fm-input': '', value: cfg.selfName || '',
               placeholder: '伙伴',
@@ -605,7 +642,37 @@ window.__ModuleLoader__.load({
               h('option', { value: 'label' }, '只说心情，不说为什么'),
               h('option', { value: 'event' }, '说心情 + 那件事（推荐）'))),
           h('div', { 'data-fm-note': '' }, '同一次变化只说一次 —— 说完就留在对话记录里，下次不再重复，不会变成反复出现的背景音。'),
-          numInput('injectConfidence', '可信度门槛', '判断模型自己对这次判断有多确定；低于这个数就只记进后台、不进它的嘴（0–100，默认 60）。调高更保守，调低更爱说。', 0, 100)))
+          numInput('injectConfidence', '可信度门槛', '判断模型自己对这次判断有多确定；低于这个数就只记进后台、不进它的嘴（0–100，默认 60）。调高更保守，调低更爱说。', 0, 100),
+          // ⭐ 0.9.7：最近 20 次判定的三个分布 —— 一眼分出「判官给分保守」「变化太小」「聊的根本不是自己的事」，
+          //   不用再去翻 diag.log 猜。
+          (() => {
+            const 最近 = (st && Array.isArray(st.timeline) ? st.timeline : []).slice(-20)
+            if (!最近.length) return h('div', { 'data-fm-note': '' }, '还没有判定记录。')
+            const 档 = [0, 0, 0, 0]
+            for (const t of 最近) {
+              const c = Number(t.conf) || 0
+              档[c < 40 ? 0 : c < 60 ? 1 : c < 80 ? 2 : 3]++
+            }
+            // 老记录没有 raw（0.9.7 才存），按 delta × MOOD_STEP_DIVISOR 估
+            const 原 = 最近.map((t) => Math.abs(Number(t.raw ?? (Number(t.delta) || 0) * 3)))
+            const 主 = { owner: 0, self: 0, other: 0, none: 0 }
+            for (const t of 最近) {
+              const k = String(t.subject || 'owner')
+              主[k] = (主[k] || 0) + 1
+            }
+            const 闲聊多 = 主.other + 主.none > 最近.length / 2
+            return h('div', { 'data-fm-note': '', style: { lineHeight: '1.85' } },
+              '最近 ' + 最近.length + ' 次判定的可信度：<40 ' + 档[0] + ' · 40–59 ' + 档[1]
+                + ' · 60–79 ' + 档[2] + ' · ≥80 ' + 档[3] + '（门槛 ' + (cfg.injectConfidence ?? 60) + '）',
+              h('br'),
+              '判定给的原始涨跌：0–0.9 有 ' + 原.filter((x) => x < 1).length
+                + ' · 1–2.9 有 ' + 原.filter((x) => x >= 1 && x < 3).length
+                + ' · ≥3 有 ' + 原.filter((x) => x >= 3).length
+                + '（够 ' + (cfg.sigMood ?? 3) + ' 才算显著，不够的会累计）',
+              h('br'),
+              '情绪主角：TA ' + 主.owner + ' · 自己 ' + 主.self + ' · 别人 ' + 主.other + ' · 闲聊 ' + 主.none
+                + (闲聊多 ? ' —— 一半以上是别人的事/闲聊，这些轮次本来就不会有情绪（故意的）' : ''))
+          })()))
         项.push(h('div', { key: 'num', 'data-fm-sec': '' },
           h('div', { 'data-fm-h': '' }, '心情怎么变'),
           numInput('moodBase', '基线心情', '没事的时候，心情会慢慢回到这个数（30–100）', 30, 100),
@@ -614,8 +681,35 @@ window.__ModuleLoader__.load({
           h('div', { 'data-fm-note': '' }, '下面两个数决定"什么才算一次值得告诉它的变化"。够不着就只记账（面板里看得到，不影响它说话）。调小 = 它更敏感，调大 = 它只在真动心的时候才变。'),
           numInput('sigMood', '心情变这么多才算', '判定给的涨跌够这个数就算一次「真有事」（1–30，默认 3）。⚠️ 心情值本身每轮只吃 1/3，所以这里比的是判定原始值', 1, 30),
           numInput('sigDim', '或者某根情绪变这么多', '开心/心疼/担心……任意一根涨跌够这个数也算（1–100，默认 5）。心疼+5、担心+5 这种「突然一下」才触发', 1, 100),
-          numInput('injectPerDay', '每天最多说几次',
-            '这一份今天已经说过 ' + String((st && st.saidToday) || 0) + ' 次（同一份的几个会话合起来算）。到上限就只记账、不再打扰它，明天重新算。填 0 = 一次都不说（只看面板）', 0, 50)))
+          // ⭐ 0.9.7：日上限加一档「不限」（独立开关，不动「0 = 一次都不说」的老语义），
+          //   并把「今天已说 / 还剩」直接摆到标题上 —— 以前埋在下面那段长说明里，看不到。
+          h('div', { 'data-fm-row': '' },
+            h('div', { 'data-fm-grow': '' },
+              h('div', { 'data-fm-label': '' },
+                '每天最多说几次（今天已说 ' + String((st && st.saidToday) || 0) + ' 次'
+                  // ⚠ left 是 null 表示「不限」——Number(null) 是 0，不加 `!= null` 会显示「还剩 0 次」
+                  + (st && st.injectQuota && st.injectQuota.left != null
+                    && Number.isFinite(Number(st.injectQuota.left))
+                    ? '，还剩 ' + st.injectQuota.left + ' 次' : '')
+                  + '）'),
+              h('div', { 'data-fm-note': '' },
+                '同一份的几个会话合起来算。到上限就只记账、不再打扰它，明天重新算。'
+                + '填 0 = 一次都不说（只看面板）；勾「不限」就不看这个数。')),
+            h('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', fontSize: '12px', flex: '0 0 auto', opacity: cfg.injectUnlimited === true ? 1 : 0.75 } },
+              h('input', {
+                type: 'checkbox', checked: cfg.injectUnlimited === true,
+                onChange: (e) => patch({ injectUnlimited: e.target.checked }, '每天上限'),
+              }), '不限'),
+            h('input', {
+              'data-fm-input': '', 'data-fm-num': '', type: 'number', min: 0, max: 50,
+              value: String(cfg.injectPerDay ?? ''), disabled: cfg.injectUnlimited === true,
+              style: cfg.injectUnlimited === true ? { opacity: 0.5 } : undefined,
+              onChange: (e) => setCfg((c) => ({ ...c, injectPerDay: e.target.value })),
+              onBlur: () => {
+                const n = Math.max(0, Math.min(Number(cfg.injectPerDay) || 0, 50))
+                patch({ injectPerDay: n }, '每天最多说几次')
+              },
+            }))))
         return h('div', { 'data-fm-pane': '' }, ...项)
       })()
 
