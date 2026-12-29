@@ -1,3 +1,16 @@
+## 0.9.9 — 2026-12-29
+
+**DSH 0.4 上整个插件起不来：一直 pending（等 timer 服务）**
+
+- 🐞 **DSH 0.4 把 `timer` 服务改名成了 `std:timer`**，而心情还在 `inject` 里写着 `'timer'` ——
+  宿主一直在等一个不存在的服务，插件永远 `pending (waiting for service: timer)`：
+  心情不更新、挂饰不出现。现在**不再依赖 timer 服务**：那个 3 秒的 tick 改用 Node 自带的 `setInterval`，
+  清理仍走 `ctx.effect`（卸载 / 重载时自动 clearInterval），并 `unref()`。
+  这样 0.2 / 0.3 / 0.4 都能跑，不用赌宿主的服务键叫什么。
+- 🧪 新增 `tests/定时器兼容.test.mjs` 2 条；`test/stale-judgments.test.mjs` 的假 ctx 改成截 `setInterval`。
+  全套 113 条全过。
+- ✅ 在 DSH 0.4.0-rc.1 上实测：插件正常激活，没有 pending 警告（改前是 `pending (waiting for service: timer)`）。
+
 ## 0.9.8 — 2026-12-13
 
 **新增两根情绪：委屈、自责；别的插件注入的上下文不再被当成「她这轮说的话」**

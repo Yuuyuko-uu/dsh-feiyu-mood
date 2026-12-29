@@ -53,7 +53,15 @@ function harness(slots = [slot('a', ['session-one'])]) {
       yield { type: 'text-delta', text: result }
     } },
   }
-  apply(ctx)
+  // ⭐ 0.9.9（issue #23）：tick 不再走 ctx.interval（DSH 0.4 把 timer 服务改名成 std:timer）——
+  //   改用 Node 自带的 setInterval；这里临时把它截下来，拿到那个回调（h.tick() 就是调它）。
+  const 原setInterval = globalThis.setInterval
+  try {
+    globalThis.setInterval = (fn) => { intervals.push(fn); return { unref() {} } }
+    apply(ctx)
+  } finally {
+    globalThis.setInterval = 原setInterval
+  }
   async function request(path, body = {}) {
     const req = Readable.from([JSON.stringify(body)])
     req.url = path; req.method = 'POST'
